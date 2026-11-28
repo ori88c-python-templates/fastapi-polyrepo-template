@@ -18,9 +18,11 @@ Layout mirrors `src/app/`: one directory per package, then one directory per com
 under test, then one file per feature.
 
 ```
+lifecycle/       lifecycle_manager shutdown
 routes/          feature_flag_router, k8s_probe_router, route_child_logger
 middlewares/     correlation_id_middleware, secure_headers, unhandled_http_exception_handler
 prometheus/      HTTP metrics wiring (the package is the component)
+metrics/         event_loop_lag_monitor
 services/        feature_flag_service
 logger/          log_manager, asyncio_exception_handler, sys_excepthook,
                  uvicorn_access_log_handler, uvicorn_error_log_handler,

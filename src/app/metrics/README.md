@@ -43,4 +43,4 @@ default to the process-wide `REGISTRY`.
 not need a loop. `LifecycleManager` calls `start()` first in
 `_init_by_topological_order` and `stop()` last in
 `_teardown_by_reverse_topological_order`, before the log flush, including when
-client startup fails.
+client startup fails or a client `stop()` raises.

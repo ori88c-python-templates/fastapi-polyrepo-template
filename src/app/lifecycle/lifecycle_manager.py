@@ -2,11 +2,12 @@
 
 import asyncio
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import BinaryIO, Final
 
 from fastapi import FastAPI
+from prometheus_client import CollectorRegistry
 
 from app.clients import PostgresClient, RedisClient
 from app.config import REDOC_ENDPOINT, SWAGGER_DOCS_ENDPOINT, AppConfig
@@ -65,7 +66,13 @@ class LifecycleManager:
     is noise. Built once, in ``main``.
     """
 
-    def __init__(self, app_config: AppConfig, *, stream: BinaryIO | None = None) -> None:
+    def __init__(
+        self,
+        app_config: AppConfig,
+        *,
+        logger_stream: BinaryIO | None = None,
+        prometheus_collector_registry: CollectorRegistry | None = None,
+    ) -> None:
         """Prepare the manager and the logging every later step reports through.
 
         The ``LogManager`` is built here rather than during ``create_app`` because it is
@@ -77,8 +84,13 @@ class LifecycleManager:
         Args:
             app_config: Fully validated configuration, built by the caller so that a bad
                 environment fails before anything is constructed.
-            stream: Binary stream for ``LogManager``. Defaults to stdout. End-to-end
-                tests pass a buffer so they can read request logs. Production omits it.
+            logger_stream: Binary stream for the manager's log records. Production
+                omits it and records go to stdout. Tests pass a buffer so a failed
+                close can be read back.
+            prometheus_collector_registry: Collector for HTTP metrics and the lag
+                histogram. Production omits it and uses the process-wide registry.
+                Tests pass a private collector so they do not publish on that
+                registry.
         """
         self._app_config: Final = app_config
         self._app_version: Final = installed_app_version()
@@ -86,10 +98,10 @@ class LifecycleManager:
             app_config.logger,
             env=app_config.ENV,
             app_version=self._app_version,
-            stream=stream,
+            stream=logger_stream,
         )
         self._logger: Final = self._log_manager.get_child_logger(_LIFECYCLE_LOGGER_NAME)
-        self._prometheus: Final = PrometheusManager()
+        self._prometheus: Final = PrometheusManager(registry=prometheus_collector_registry)
         self._prometheus.add_http_instrumentation(
             make_inbound_request_id_instrumentation(self._prometheus.registry),
         )
@@ -257,25 +269,41 @@ class LifecycleManager:
         the clients, so a blocking disconnect is still sampled, and before the log
         flush. ``stop`` is safe when ``start`` never ran.
 
-        The log manager is flushed last. It is what everything else logs through, so
-        draining it earlier would discard the records written while the remaining
-        resources shut down.
+        Each close is independent. ``_close_resource`` logs a failure and returns, so
+        one resource that does not close does not skip the rest and does not add
+        another ``finally`` level. The log manager is flushed last, outside that
+        helper. It is what everything else logs through, so draining it earlier would
+        discard the failure record. A failed flush still propagates: there is no
+        later logger to report it.
 
         Args:
             app_state: The state being torn down.
         """
         self._logger.info("lifecycle.resources.tearing_down")
 
+        await self._close_resource("postgres", app_state.clients.postgres.stop)
+        await self._close_resource("redis", app_state.clients.redis.stop)
+        await self._close_resource("event_loop_lag", self._event_loop_lag.stop)
+        app_state.log_manager.flush()
+
+    async def _close_resource(
+        self,
+        resource: str,
+        close: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Close one resource and keep shutting down if it fails.
+
+        ``Exception`` is caught. ``CancelledError`` and ``KeyboardInterrupt`` are
+        ``BaseException`` and still propagate.
+
+        Args:
+            resource: Short name stamped on the failure log, such as ``"postgres"``.
+            close: The resource's ``stop`` coroutine function, already bound.
+        """
         try:
-            await app_state.clients.postgres.stop()
-        finally:
-            try:
-                await app_state.clients.redis.stop()
-            finally:
-                try:
-                    await self._event_loop_lag.stop()
-                finally:
-                    app_state.log_manager.flush()
+            await close()
+        except Exception:
+            self._logger.exception("lifecycle.resource.stop_failed", resource=resource)
 
     def _add_middlewares_in_order(self, app: FastAPI) -> None:
         """Register middleware, outermost last.
