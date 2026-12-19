@@ -162,15 +162,15 @@ That line has no `correlation_id`: it is process startup, not a request. The key
 
 - `context` — the component (`get_child_logger` name, a route's FastAPI `name=`, or a bridge such as `uvicorn`)
 - `env` — `local` / `dev` / `staging` / `prod`
-- `app` — fixed `APP_NAME`, not an env var
-- `instance` — hostname of this process
-- `app.version` — installed distribution version, injected by the composition root
+- `app` — `ProcessIdentity.app_name`. Production passes the fixed `APP_NAME`, not an env var
+- `instance` — host name, filled by `ProcessIdentity` when the caller omits it
+- `app.version` — filled by `ProcessIdentity` when omitted, or the version the composition root already resolved
 - `level`, `ts` (UTC, `Z` suffix), `msg`
 
 An HTTP line also carries `correlation_id`, bound by `CorrelationIdMiddleware` so the route,
 service, and client share it.
 
-`LogManager` receives a `LoggerConfig` and hands out children through `get_child_logger(name)`.
+`LogManager` receives a `LoggerConfig` and a `ProcessIdentity`, and hands out children through `get_child_logger(name)`.
 Components take a logger in `__init__` and never call a global one.
 
 Uncaught `asyncio`, FastAPI `Exception`, and `sys.excepthook` paths, plus uvicorn's
@@ -434,12 +434,9 @@ explaining itself.
 
 ## Pre-commit hooks
 
-The same four commands, plus `uv audit --locked --preview-features audit-command`, run on
-`git commit` via [pre-commit](https://pre-commit.com/). Format in the hook is
-`ruff format --check .`, so an unformatted tree fails the commit instead of rewriting it.
-The audit hook needs a network to fetch advisories. A CVE published while `main` is idle
-is still caught by the weekly Audit workflow, because the lock does not change when the
-advisory appears.
+The same four commands run on `git commit` via [pre-commit](https://pre-commit.com/).
+Format in the hook is `ruff format --check .`, so an unformatted tree fails the commit
+instead of rewriting it.
 
 After `uv sync`, install the hook once:
 

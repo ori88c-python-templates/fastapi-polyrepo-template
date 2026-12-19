@@ -18,11 +18,14 @@ Structured JSON logging built on [structlog](https://www.structlog.org/).
 ## Belongs here
 
 - `LogManager`, which hands out named child loggers via `get_child_logger(name)`.
+- `ProcessIdentity`, the `env`, `app_name`, `instance`, and `app_version` stamped on
+  every record. The caller builds it. `instance` and `app_version` fill themselves
+  when omitted.
 - The asyncio and `sys.excepthook` factories, `UvicornLogHandler` (rewrites
   `uvicorn.error` and `uvicorn.access` records as JSON), and `UvicornAsgiExceptionFilter`
   (kept so a handled HTTP 500 is not indexed twice).
 
-Callers import `from app.logger import LogManager`.
+Callers import `from app.logger import LogManager, ProcessIdentity`.
 
 ## Does not belong here
 
@@ -43,7 +46,8 @@ class UsersService:
 
 
 # in the composition root
-log_manager = LogManager(config.logger, env=config.ENV, app_version=app_version)
+identity = ProcessIdentity(env=config.ENV, app_name=APP_NAME, app_version=app_version)
+log_manager = LogManager(config.logger, identity)
 users_service = UsersService(log_manager.get_child_logger("UsersService"))
 ```
 
@@ -82,8 +86,8 @@ async def get_feature_flag(
 processor chain already runs `structlog.contextvars.merge_contextvars` first, so every child
 logger on that request — route, service, client — includes the same id. `tenant_id` and
 `user_id` on a feature-flag line are bound by `get_user_details` for that request, not passed
-on the `info()` call. `env`, `app`, `instance`, and `app.version` are stamped by `LogManager`
-on every record.
+on the `info()` call. `env`, `app`, `instance`, and `app.version` are copied from
+`ProcessIdentity` onto every record.
 
 This is enforced by [.cursor/rules/logging.mdc](../../../.cursor/rules/logging.mdc).
 
@@ -172,16 +176,16 @@ One JSON object per line, on stdout:
   stay immediately before the renderer since earlier processors read the `event` key.
 - `context` — the name passed to `get_child_logger`, i.e. the component that emitted the record.
 - `level` — the canonical level name.
-- `env` — `AppConfig.ENV` (`local` / `dev` / `staging` / `prod`). Passed into `LogManager`, not
-  read from `LoggerConfig`.
-- `app` — `APP_NAME` in [`app_consts.py`](../config/app_consts.py). Hardcoded identity; not
-  overridable in `.env`.
-- `instance` — `socket.gethostname()` once when the manager is constructed.
-- `app.version` — injected by the composition root from `app.distribution`
-  (`installed_app_version`). Installed metadata for the dist that provides the
-  `app` import (`importlib.metadata`, populated from `pyproject.toml` at
-  install). Not a string parsed from the toml file at runtime. `LogManager`
-  only stamps the string it is given, same as `env`.
+- `env` — `ProcessIdentity.env` (`local` / `dev` / `staging` / `prod`). Not read from
+  `LoggerConfig`.
+- `app` — `ProcessIdentity.app_name`. Production passes `APP_NAME` from
+  [`app_consts.py`](../config/app_consts.py). Not overridable in `.env`.
+- `instance` — host name. `ProcessIdentity` fills `socket.gethostname()` when the caller
+  omits it.
+- `app.version` — `ProcessIdentity` fills `installed_app_version()` when the caller omits
+  it. The composition root looks the version up once for `FastAPI(version=)` and passes
+  that same string, so the log line and the OpenAPI version match. `LogManager` only
+  copies the four fields.
 - `correlation_id` — present on records emitted during an HTTP request. Bound by
   `CorrelationIdMiddleware` via structlog contextvars for in-request loggers. The
   unhandled HTTP handler sits outside that context manager and passes the id as a
@@ -207,11 +211,11 @@ putting on stdout, log it.
 
 ## Output stream
 
-`LogManager(config, env=..., app_version=..., stream=...)` takes the deployment
-`Environment`, the installed app version, and an optional binary stream, defaulting
-to `sys.stdout.buffer`. Production looks the version up once and injects it; it
-passes nothing for the stream. Tests pass a `BytesIO` or an open file, which is how
-the suite asserts against real bytes instead of a mocked writer.
+`LogManager(config, identity, stream=...)` takes the logger config, a `ProcessIdentity`,
+and an optional binary stream, defaulting to `sys.stdout.buffer`. Production builds the
+identity with `APP_NAME` and the version it already resolved, and passes nothing for the
+stream. Tests pass a `BytesIO` or an open file, which is how the suite asserts against
+real bytes instead of a mocked writer.
 
 `flush()` drains the stream. Records are already flushed as they are written, so it only matters on
 graceful shutdown. It does not close the stream — `LogManager` does not own stdout.

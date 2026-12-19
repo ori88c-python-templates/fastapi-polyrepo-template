@@ -35,9 +35,9 @@ is what makes the rest of the codebase free of global state and testable without
 ### Why a class
 
 `LifecycleManager` is a class rather than a set of functions because every construction step wants
-the same two things, the configuration and a logger. It builds its own `LogManager` and child logger
-in `__init__`, so each step can report what it is doing without that being threaded through six
-signatures.
+the same two things, the configuration and a logger. It builds a `ProcessIdentity`, then a
+`LogManager` and child logger in `__init__`, so each step can report what it is doing without
+that being threaded through six signatures.
 
 ### Process hooks
 

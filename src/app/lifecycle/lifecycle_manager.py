@@ -10,10 +10,11 @@ from fastapi import FastAPI
 from prometheus_client import CollectorRegistry
 
 from app.clients import PostgresClient, RedisClient
-from app.config import REDOC_ENDPOINT, SWAGGER_DOCS_ENDPOINT, AppConfig
+from app.config import APP_NAME, REDOC_ENDPOINT, SWAGGER_DOCS_ENDPOINT, AppConfig
 from app.distribution import installed_app_version
 from app.logger import (
     LogManager,
+    ProcessIdentity,
     install_uvicorn_access_logging,
     install_uvicorn_error_logging,
     make_asyncio_exception_handler,
@@ -96,8 +97,11 @@ class LifecycleManager:
         self._app_version: Final = installed_app_version()
         self._log_manager: Final = LogManager(
             app_config.logger,
-            env=app_config.ENV,
-            app_version=self._app_version,
+            ProcessIdentity(
+                env=app_config.ENV,
+                app_name=APP_NAME,
+                app_version=self._app_version,
+            ),
             stream=logger_stream,
         )
         self._logger: Final = self._log_manager.get_child_logger(_LIFECYCLE_LOGGER_NAME)

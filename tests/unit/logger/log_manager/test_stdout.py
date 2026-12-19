@@ -17,15 +17,24 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
-from app.config import Environment, LoggerConfig, LogLevel
+from app.config import LoggerConfig, LogLevel
+from app.logger import ProcessIdentity
 from app.logger.log_manager import LogManager
 
 PREAMBLE = """
 import gc
 import sys
 
-from app.config import Environment, LoggerConfig, LogLevel
+from app.config import APP_NAME, Environment, LoggerConfig, LogLevel
 from app.logger.log_manager import LogManager
+from app.logger.process_identity import ProcessIdentity
+
+IDENTITY = ProcessIdentity(
+    env=Environment.DEV,
+    app_name=APP_NAME,
+    app_version="0.1.0",
+    instance="test-host",
+)
 """
 
 HEBREW = "חגי תשרי"
@@ -71,8 +80,7 @@ def test_default_stream_writes_json_records_to_stdout() -> None:
         """
         manager = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         manager.get_child_logger("UsersService").info("user.created", user_id=42)
         """
@@ -100,8 +108,7 @@ def test_stdout_receives_literal_utf8_bytes() -> None:
         f"""
         manager = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         manager.get_child_logger("UsersService").info("user.created", name="{HEBREW}")
         """
@@ -126,8 +133,7 @@ def test_output_stays_utf8_under_a_legacy_locale_encoding() -> None:
         assert sys.stdout.encoding.lower().replace("-", "") == "cp1252", sys.stdout.encoding
         manager = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         manager.get_child_logger("UsersService").info("user.created", name="{HEBREW}")
         """,
@@ -149,8 +155,7 @@ def test_stdout_survives_a_garbage_collected_manager() -> None:
         """
         first = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         first.get_child_logger("First").info("first.event")
 
@@ -159,8 +164,7 @@ def test_stdout_survives_a_garbage_collected_manager() -> None:
 
         second = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         second.get_child_logger("Second").info("second.event")
 
@@ -187,8 +191,7 @@ def test_many_managers_can_be_created_and_dropped() -> None:
         for index in range(25):
             manager = LogManager(
                 LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-                env=Environment.DEV,
-                app_version="0.1.0",
+                IDENTITY,
             )
             manager.get_child_logger("Churn").info("event", index=index)
             del manager
@@ -211,8 +214,7 @@ def test_records_are_flushed_as_they_are_written() -> None:
 
         manager = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            IDENTITY,
         )
         manager.get_child_logger("UsersService").info("before.crash")
         os._exit(3)
@@ -228,14 +230,15 @@ def test_records_are_flushed_as_they_are_written() -> None:
     assert record["msg"] == "before.crash"
 
 
-def test_flush_leaves_the_stream_open_and_writable(tmp_path: Path) -> None:
+def test_flush_leaves_the_stream_open_and_writable(
+    tmp_path: Path, process_identity: ProcessIdentity
+) -> None:
     """``flush()`` is for graceful shutdown, so it must not end the stream."""
     path = tmp_path / "app.log"
     with path.open("wb") as handle:
         manager = LogManager(
             LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-            env=Environment.DEV,
-            app_version="0.1.0",
+            process_identity,
             stream=handle,
         )
         log = manager.get_child_logger("UsersService")
@@ -250,13 +253,14 @@ def test_flush_leaves_the_stream_open_and_writable(tmp_path: Path) -> None:
     assert [record["msg"] for record in records] == ["before.flush", "after.flush"]
 
 
-def test_dropping_a_manager_does_not_close_an_injected_stream() -> None:
+def test_dropping_a_manager_does_not_close_an_injected_stream(
+    process_identity: ProcessIdentity,
+) -> None:
     """The in-process form of the regression above, for an injected sink."""
     sink = io.BytesIO()
     manager = LogManager(
         LoggerConfig(MIN_LOG_LEVEL=LogLevel.DEBUG),
-        env=Environment.DEV,
-        app_version="0.1.0",
+        process_identity,
         stream=sink,
     )
     manager.get_child_logger("UsersService").info("user.created")
