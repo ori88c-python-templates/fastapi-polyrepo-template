@@ -9,7 +9,7 @@ alwaysApply: true
 
 In `src/app/` except `lifecycle/` and `main.py`: never construct `AppConfig`, clients, services, `LogManager`, or collector classes. Declare them on `__init__` or `Depends`.
 
-No module-level I/O objects, `structlog.configure()`, or defaulting collectors to the process-wide `REGISTRY`.
+No module-level I/O objects, `structlog.configure()`, or defaulting collectors to the process-wide `REGISTRY`. `LogManager` requires the stream and does not default it. When `logger_stream` is omitted, `LifecycleManager` passes `sys.stdout.buffer`.
 
 ```python
 # BAD - the service constructs its dependency

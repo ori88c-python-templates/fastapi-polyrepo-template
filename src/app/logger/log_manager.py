@@ -1,7 +1,6 @@
 """Construction of named, structured child loggers without any global state."""
 
 import json
-import sys
 from types import MappingProxyType
 from typing import Any, BinaryIO, Final
 
@@ -52,7 +51,7 @@ class LogManager:
         self,
         config: LoggerConfig,
         identity: ProcessIdentity,
-        stream: BinaryIO | None = None,
+        stream: BinaryIO,
     ) -> None:
         """Build the shared logging pipeline from configuration and identity.
 
@@ -63,11 +62,12 @@ class LogManager:
                 not applied here; the composition root installs that bridge.
             identity: Process fields stamped on every record. The caller builds this.
                 This class only copies the values.
-            stream: Binary stream to write records to. Defaults to stdout. Tests pass a
-                ``BytesIO`` or an open file to capture output; production has no reason
-                to pass anything.
+            stream: Binary stream that receives every record. Required: this class does
+                not choose stdout. Tests pass a ``BytesIO`` or an open file.
+                ``LifecycleManager`` passes ``sys.stdout.buffer`` when ``logger_stream``
+                is omitted.
         """
-        self._stream: Final = stream if stream is not None else sys.stdout.buffer
+        self._stream: Final = stream
         self._writer: Final = structlog.BytesLogger(self._stream)
         self._resource_fields: Final = MappingProxyType(
             {

@@ -85,9 +85,9 @@ class LifecycleManager:
         Args:
             app_config: Fully validated configuration, built by the caller so that a bad
                 environment fails before anything is constructed.
-            logger_stream: Binary stream for the manager's log records. Production
-                omits it and records go to stdout. Tests pass a buffer so a failed
-                close can be read back.
+            logger_stream: Binary stream for the manager's log records. When omitted,
+                this manager passes ``sys.stdout.buffer``. ``LogManager`` does not
+                choose a stream. Tests pass a buffer so a failed close can be read back.
             prometheus_collector_registry: Collector for HTTP metrics and the lag
                 histogram. Production omits it and uses the process-wide registry.
                 Tests pass a private collector so they do not publish on that
@@ -102,7 +102,7 @@ class LifecycleManager:
                 app_name=APP_NAME,
                 app_version=self._app_version,
             ),
-            stream=logger_stream,
+            stream=logger_stream if logger_stream is not None else sys.stdout.buffer,
         )
         self._logger: Final = self._log_manager.get_child_logger(_LIFECYCLE_LOGGER_NAME)
         self._prometheus: Final = PrometheusManager(registry=prometheus_collector_registry)

@@ -31,6 +31,8 @@ Callers import `from app.logger import LogManager, ProcessIdentity`.
 
 - `LoggerConfig`. Leaf modules still import it from `app.config`, not from this
   package's `__init__.py`.
+- Choosing stdout. `LifecycleManager` passes `sys.stdout.buffer` when `logger_stream`
+  is omitted. `LogManager` requires the stream and does not choose one.
 
 ## Rule
 
@@ -47,7 +49,7 @@ class UsersService:
 
 # in the composition root
 identity = ProcessIdentity(env=config.ENV, app_name=APP_NAME, app_version=app_version)
-log_manager = LogManager(config.logger, identity)
+log_manager = LogManager(config.logger, identity, stream=sys.stdout.buffer)
 users_service = UsersService(log_manager.get_child_logger("UsersService"))
 ```
 
@@ -211,11 +213,12 @@ putting on stdout, log it.
 
 ## Output stream
 
-`LogManager(config, identity, stream=...)` takes the logger config, a `ProcessIdentity`,
-and an optional binary stream, defaulting to `sys.stdout.buffer`. Production builds the
-identity with `APP_NAME` and the version it already resolved, and passes nothing for the
-stream. Tests pass a `BytesIO` or an open file, which is how the suite asserts against
-real bytes instead of a mocked writer.
+`LogManager(config, identity, stream)` takes the logger config, a `ProcessIdentity`,
+and a required binary stream. `LogManager` does not choose stdout.
+`LifecycleManager` passes `sys.stdout.buffer` when `logger_stream` is omitted.
+Production builds the identity with `APP_NAME` and the version it already resolved.
+Tests pass a `BytesIO` or an open file, which is how the suite asserts against real
+bytes instead of a mocked writer.
 
 `flush()` drains the stream. Records are already flushed as they are written, so it only matters on
 graceful shutdown. It does not close the stream — `LogManager` does not own stdout.
